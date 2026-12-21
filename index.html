@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IP 일괄 조회</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--card:light-dark(#fff,#0c3242);--ink:light-dark(#06222e,#dff1f7);--mut:light-dark(#4a6470,#8fb0bd);--acc:#ff2e7e;--line:light-dark(#c4dde6,#1b4a5c)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Pretendard","Malgun Gothic",system-ui,sans-serif}
+main{max-width:1240px;margin:auto;padding:24px 16px}
+h1{font-size:36px;line-height:1.1;margin:0 0 6px}
+p.sub{color:var(--mut);margin:0 0 18px}
+textarea{width:100%;min-height:150px;font:15px/1.5 ui-monospace,Consolas,monospace;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 18px}
+button{min-height:44px;padding:0 20px;border:0;border-radius:22px;font:600 15px inherit;font-family:inherit;cursor:pointer;background:var(--acc);color:#fff}
+button.sec{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5;cursor:default}
+input{min-height:44px;padding:0 12px;font-size:16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);flex:1 1 200px}
+#msg{color:var(--mut);font-size:14px}
+.scroll{overflow-x:auto;background:var(--card);border-radius:12px;border:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{cursor:pointer;user-select:none;position:sticky;top:0;background:var(--card)}
+td.ip{font-family:ui-monospace,Consolas,monospace;font-weight:600}
+td.err{color:var(--acc)}
+small{display:block;margin-top:14px;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>IP 일괄 조회</h1>
+<p class="sub">IP를 줄바꿈·쉼표·공백으로 구분해 붙여넣으세요. 한 번에 최대 100개씩 묶어 조회합니다.</p>
+<textarea id="ips" placeholder="20.65.145.206&#10;8.8.8.8, 1.1.1.1"></textarea>
+<div class="row">
+  <button id="go">조회</button>
+  <button id="csv" class="sec" disabled>CSV 저장</button>
+  <button id="clr" class="sec">지우기</button>
+  <span id="msg"></span>
+</div>
+<div class="row"><input id="flt" placeholder="결과 필터 (국가, ISP, 도시 등)"></div>
+<div class="scroll"><table><thead><tr id="hd"></tr></thead><tbody id="tb"></tbody></table></div>
+<small>데이터: ip-api.com 무료(비상업용, 분당 15회 요청 제한). 사설·예약 IP는 조회하지 않습니다.</small>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const cols=[['query','IP'],['isp','인터넷 서비스 제공업체'],['org','조직'],['reverse','호스트 이름'],['country','국가'],['regionName','지역/도'],['city','도시'],['zip','우편번호'],['as','AS']];
+let rows=[],sortK=null,sortD=1;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const v4=/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+const isIP=s=>v4.test(s)||(s.includes(':')&&/^[0-9a-f:.]+$/i.test(s));
+const priv=s=>/^(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|22[4-9]\.|2[3-5]\d\.)/.test(s)||/^(::1$|f[cd]|fe80)/i.test(s);
+$('hd').innerHTML=cols.map(([k,l])=>`<th data-k="${k}">${l}</th>`).join('');
+function draw(){
+  const f=$('flt').value.trim().toLowerCase();
+  let r=rows.filter(x=>!f||cols.some(([k])=>String(x[k]??'').toLowerCase().includes(f)));
+  if(sortK)r=[...r].sort((a,b)=>String(a[sortK]??'').localeCompare(String(b[sortK]??''),'ko',{numeric:true})*sortD);
+  $('tb').innerHTML=r.map(x=>'<tr>'+cols.map(([k],i)=>{
+    if(x.status!=='success'&&i>0)return i===1?`<td class="err" colspan="${cols.length-1}">${esc(x.message)}</td>`:'';
+    return `<td${i?'':' class="ip"'}>${esc(x[k]||'-')}</td>`}).join('')+'</tr>').join('');
+  $('csv').disabled=!rows.length;
+}
+async function run(){
+  const list=[...new Set($('ips').value.split(/[\s,;]+/).map(s=>s.trim()).filter(Boolean))];
+  const bad=list.filter(s=>!isIP(s));
+  const loc=list.filter(s=>isIP(s)&&priv(s));
+  const pub=list.filter(s=>isIP(s)&&!priv(s));
+  rows=[...bad.map(q=>({query:q,status:'fail',message:'IP 형식 아님'})),...loc.map(q=>({query:q,status:'fail',message:'사설/예약 IP (내부망)'}))];
+  draw();
+  if(!pub.length){$('msg').textContent=list.length?'조회할 공인 IP가 없습니다.':'IP를 입력하세요.';return}
+  $('go').disabled=true;
+  try{
+    for(let i=0;i<pub.length;i+=100){
+      $('msg').textContent=`조회 중… ${i}/${pub.length}`;
+      const res=await fetch('http://ip-api.com/batch?lang=ko&fields=status,message,query,country,regionName,city,zip,isp,org,as,reverse',{method:'POST',body:JSON.stringify(pub.slice(i,i+100))});
+      if(res.status===429)throw new Error('요청 한도 초과: 1분 후 다시 시도하세요.');
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      rows.push(...(await res.json()).map(x=>x.status==='success'?x:{...x,message:x.message==='reserved range'?'예약된 대역':x.message||'조회 실패'}));
+      draw();
+    }
+    $('msg').textContent=`완료: ${pub.length}개 조회`;
+  }catch(e){
+    $('msg').textContent='오류: '+(e.message.includes('fetch')?'ip-api.com에 연결할 수 없습니다 (파일을 http:// 또는 로컬 파일로 열었는지 확인).':e.message);
+  }finally{$('go').disabled=false}
+}
+$('go').onclick=run;
+$('ips').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))run()});
+$('clr').onclick=()=>{$('ips').value='';rows=[];$('msg').textContent='';draw()};
+$('flt').oninput=draw;
+$('hd').onclick=e=>{const k=e.target.dataset.k;if(!k)return;sortD=sortK===k?-sortD:1;sortK=k;draw()};
+$('csv').onclick=()=>{
+  const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+  const txt='\ufeff'+[cols.map(c=>q(c[1])).join(','),...rows.map(x=>cols.map(([k],i)=>q(x.status==='success'||!i?x[k]:i===1?x.message:'')).join(','))].join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));
+  a.download='ip_lookup_'+new Date().toLocaleDateString('sv')+'.csv';
+  a.click();
+};
+}
+</script>
+</body>
+</html>
